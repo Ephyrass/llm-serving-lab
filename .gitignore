@@ -1,4 +1,7 @@
 .env
+.idea/
+.vscode/
+*.iml
 models/*.gguf
 models/*.part
 *.log

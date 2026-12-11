@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: llm-serving-lab
+    orgId: 1
+    folder: LLM Serving Lab
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana/dashboards

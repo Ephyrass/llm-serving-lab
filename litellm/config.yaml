@@ -1,0 +1,18 @@
+# LiteLLM est le seul point d'entrée public de la stack.
+# Le nom "local-llm" est stable côté client, même si le modèle derrière change.
+model_list:
+  - model_name: local-llm
+    litellm_params:
+      model: openai/qwen3.5-2b
+      api_base: http://llama:8080/v1
+      api_key: sk-no-key-required
+      timeout: 300
+
+litellm_settings:
+  callbacks: ["prometheus"]
+  drop_params: true
+  # Prometheus scrape sans token : acceptable car le port est lié à 127.0.0.1.
+  require_auth_for_metrics_endpoint: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

@@ -1,0 +1,125 @@
+name: llm-serving-lab
+
+services:
+  # Télécharge le modèle une seule fois dans ./models (cache local, hors git).
+  model-download:
+    image: curlimages/curl:8.24.0
+    user: "1000:1000"
+    restart: "no"
+    volumes:
+      - ./models:/models
+    environment:
+      MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+      MODEL_FILE: Qwen3.5-2B-Q4_K_M.gguf
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -s "/models/$$MODEL_FILE" ]; then
+          echo "[download] déjà présent : $$MODEL_FILE"
+          exit 0
+        fi
+        echo "[download] téléchargement de $$MODEL_FILE"
+        curl -fL --retry 3 --retry-delay 2 -o "/models/$$MODEL_FILE.part" "$$MODEL_URL"
+        mv "/models/$$MODEL_FILE.part" "/models/$$MODEL_FILE"
+        ls -lh "/models/$$MODEL_FILE"
+
+  # Serveur d'inférence. CPU ici ; remplacer par vLLM sur une machine GPU.
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    depends_on:
+      model-download:
+        condition: service_completed_successfully
+    volumes:
+      - ./models:/models:ro
+    command:
+      - --model
+      - /models/Qwen3.5-2B-Q4_K_M.gguf
+      - --alias
+      - qwen3.5-2b
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "2"
+      - --threads
+      - "${LLAMA_THREADS:-4}"
+      - --metrics
+      - --no-webui
+      # Qwen3.5 peut activer le "thinking" via son template : on le coupe
+      # pour avoir des réponses directes et un débit représentatif.
+      - --reasoning
+      - "off"
+    # Pas de port publié : le modèle n'est joignable que par LiteLLM.
+
+  # Passerelle OpenAI-compatible : clés, quotas, fallback, métriques.
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    restart: unless-stopped
+    depends_on:
+      llama:
+        condition: service_started
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:-sk-local-dev-master-key}"
+      LITELLM_LOG: INFO
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    command:
+      - --config
+      - /app/config.yaml
+      - --host
+      - 0.0.0.0
+      - --port
+      - "4000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    depends_on:
+      litellm:
+        condition: service_started
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,5 @@
+.env
+models/*.gguf
+models/*.part
+*.log
+.DS_Store
